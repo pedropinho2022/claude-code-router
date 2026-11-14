@@ -27,9 +27,11 @@ import {
 export const antigravityDefaultBaseUrl = "https://daily-cloudcode-pa.googleapis.com";
 const legacyAntigravityQuotaEndpoint = `${antigravityDefaultBaseUrl}/v1internal:retrieveUserQuotaSummary`;
 
-const antigravityDefaultClientVersion = "2.8.1";
-// Changelist do build 2.8.1 do language server oficial; o servidor valida o
-// par versão/changelist e responde 403 quando o cliente não é reconhecido.
+// The server only offers newer models (e.g. gemini-4-argon/hydrogen) to recent
+// clients: 2.8.1 saw 18 models, 2.32.1 sees 26.
+const antigravityDefaultClientVersion = "2.32.1";
+// Changelist of the 2.8.1 language server; the server still accepts it with
+// version 2.32.1 and answers 403 to clients it does not recognise.
 const antigravityDefaultServerChangelist = "963775910";
 const accessTokenExpiryMarginMs = 60_000;
 const secondsToMillisecondsThreshold = 1e12;
@@ -160,7 +162,8 @@ export async function fetchAntigravityModels(
   const offered = Object.entries(models).flatMap(([id, meta]) => {
     // Modelos sem displayName são internos do IDE (tab completion, roteamento
     // "tiered") e rejeitam generateContent com 400; nunca são chamáveis.
-    if (!id || !isPlainRecord(meta) || !readString(meta.displayName)) {
+    // "-disabled" ids (e.g. gemini-4-carbon-disabled) are switched off server side.
+    if (!id || !isPlainRecord(meta) || !readString(meta.displayName) || /-disabled$/i.test(id)) {
       if (id) {
         hidden.push(id);
       }
@@ -171,7 +174,7 @@ export async function fetchAntigravityModels(
   console.info(
     `[antigravity] fetchAvailableModels (${antigravityLanguageServerUserAgent()}): ` +
     `${offered.map((model) => model.id).join(", ") || "none"}` +
-    (hidden.length > 0 ? `; hidden (no displayName): ${hidden.join(", ")}` : "")
+    (hidden.length > 0 ? `; hidden (no displayName or disabled): ${hidden.join(", ")}` : "")
   );
   return offered;
 }

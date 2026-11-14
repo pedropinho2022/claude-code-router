@@ -366,7 +366,11 @@ test("Antigravity model catalog is scoped to the Cloud Code project and the conf
         }
         return Response.json({
           models: body.project === "projects/scoped"
-            ? { "argon-high": { displayName: "Argon High" }, "gemini-3.1-pro-low": { displayName: "Gemini 3.1 Pro Low" } }
+            ? {
+              "argon-high": { displayName: "Argon High" },
+              "gemini-3.1-pro-low": { displayName: "Gemini 3.1 Pro Low" },
+              "gemini-4-carbon-disabled": { displayName: "Carbon" }
+            }
             : { "gemini-3.1-pro-low": { displayName: "Gemini 3.1 Pro Low" } }
         });
       },
@@ -400,6 +404,16 @@ test("Antigravity model catalog is scoped to the Cloud Code project and the conf
     if (previousChangelist === undefined) delete process.env.ANTIGRAVITY_CLIENT_CHANGELIST;
     else process.env.ANTIGRAVITY_CLIENT_CHANGELIST = previousChangelist;
   }
+});
+
+test("Antigravity presents client 2.32.1 by default", async () => {
+  await withStubbedFetch(
+    () => Response.json({ models: {} }),
+    async (calls) => {
+      await fetchAntigravityModels("default-ua-token", "projects/p");
+      assert.match(calls[0].init.headers["user-agent"], /^antigravity\/hub\/2\.32\.1 \(aidev_client; .*cl=963775910\)$/);
+    }
+  );
 });
 
 test("Antigravity candidate reports available, locked and missing login states", async () => {
