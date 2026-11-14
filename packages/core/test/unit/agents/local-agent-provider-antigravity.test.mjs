@@ -340,7 +340,7 @@ test("Antigravity model catalog parses the internal payload and tolerates failur
       assert.deepEqual(models, [
         { displayName: "Gemini 3.1 Pro Low", id: "gemini-3.1-pro-low" }
       ]);
-      assert.equal(calls[0].url, `${antigravityDefaultBaseUrl}/v1internal:fetchAvailableModels`);
+      assert.equal(calls.at(-1).url, `${antigravityDefaultBaseUrl}/v1internal:fetchAvailableModels`);
     }
   );
 
@@ -350,6 +350,56 @@ test("Antigravity model catalog parses the internal payload and tolerates failur
       assert.deepEqual(await fetchAntigravityModels("catalog-token"), []);
     }
   );
+});
+
+test("Antigravity model catalog is scoped to the Cloud Code project and the configured client build", async () => {
+  const previousVersion = process.env.ANTIGRAVITY_CLIENT_VERSION;
+  const previousChangelist = process.env.ANTIGRAVITY_CLIENT_CHANGELIST;
+  process.env.ANTIGRAVITY_CLIENT_VERSION = "9.9.9";
+  process.env.ANTIGRAVITY_CLIENT_CHANGELIST = "123456789";
+  try {
+    await withStubbedFetch(
+      (_call, request) => {
+        const body = JSON.parse(request.init?.body || "{}");
+        if (request.url.endsWith("loadCodeAssist")) {
+          return Response.json({ cloudaicompanionProject: "projects/scoped" });
+        }
+        return Response.json({
+          models: body.project === "projects/scoped"
+            ? { "argon-high": { displayName: "Argon High" }, "gemini-3.1-pro-low": { displayName: "Gemini 3.1 Pro Low" } }
+            : { "gemini-3.1-pro-low": { displayName: "Gemini 3.1 Pro Low" } }
+        });
+      },
+      async (calls) => {
+        const models = await fetchAntigravityModels(`scoped-token-${randomUUID()}`);
+        assert.deepEqual(models.map((model) => model.id), ["argon-high", "gemini-3.1-pro-low"]);
+        const catalogCall = calls.find((call) => call.url.endsWith("fetchAvailableModels"));
+        assert.equal(JSON.parse(catalogCall.init.body).project, "projects/scoped");
+        assert.match(catalogCall.init.headers["user-agent"], /^antigravity\/hub\/9\.9\.9 .*cl=123456789\)$/);
+      }
+    );
+
+    // A server that rejects the project field still yields the bare catalog.
+    await withStubbedFetch(
+      (_call, request) => {
+        const body = JSON.parse(request.init?.body || "{}");
+        if (body.project) {
+          return new Response("{\"error\":{\"message\":\"Unknown name project\"}}", { status: 400 });
+        }
+        return Response.json({ models: { "gemini-3.1-pro-low": { displayName: "Gemini 3.1 Pro Low" } } });
+      },
+      async (calls) => {
+        const models = await fetchAntigravityModels("fallback-token", "projects/rejected");
+        assert.deepEqual(models.map((model) => model.id), ["gemini-3.1-pro-low"]);
+        assert.equal(calls.filter((call) => call.url.endsWith("fetchAvailableModels")).length, 2);
+      }
+    );
+  } finally {
+    if (previousVersion === undefined) delete process.env.ANTIGRAVITY_CLIENT_VERSION;
+    else process.env.ANTIGRAVITY_CLIENT_VERSION = previousVersion;
+    if (previousChangelist === undefined) delete process.env.ANTIGRAVITY_CLIENT_CHANGELIST;
+    else process.env.ANTIGRAVITY_CLIENT_CHANGELIST = previousChangelist;
+  }
 });
 
 test("Antigravity candidate reports available, locked and missing login states", async () => {

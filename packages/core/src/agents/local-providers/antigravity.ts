@@ -27,10 +27,10 @@ import {
 export const antigravityDefaultBaseUrl = "https://daily-cloudcode-pa.googleapis.com";
 const legacyAntigravityQuotaEndpoint = `${antigravityDefaultBaseUrl}/v1internal:retrieveUserQuotaSummary`;
 
-const antigravityClientVersion = "2.8.1";
+const antigravityDefaultClientVersion = "2.8.1";
 // Changelist do build 2.8.1 do language server oficial; o servidor valida o
 // par versão/changelist e responde 403 quando o cliente não é reconhecido.
-const antigravityServerChangelist = "963775910";
+const antigravityDefaultServerChangelist = "963775910";
 const accessTokenExpiryMarginMs = 60_000;
 const secondsToMillisecondsThreshold = 1e12;
 
@@ -52,7 +52,7 @@ const antigravityProviderName = "Antigravity";
 const antigravityProtocol = "gemini_generate_content" as const;
 const antigravityProjectCacheTtlMs = 600_000;
 const antigravityInternalRequestTimeoutMs = 20_000;
-const maxImportedModels = 24;
+const maxImportedModels = 64;
 
 const antigravityProjectCache = new Map<string, { expiresAt: number; project: string }>();
 
@@ -76,6 +76,7 @@ async function postAntigravityInternal(
       signal: controller.signal
     });
     if (!response.ok) {
+      console.warn(`[antigravity] ${method} returned HTTP ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`);
       return undefined;
     }
     return parseRecord(await response.text());
@@ -140,21 +141,39 @@ export async function fetchAntigravityCloudQuotaSummary(): Promise<Record<string
 }
 
 export async function fetchAntigravityModels(
-  accessToken: string
+  accessToken: string,
+  project?: string
 ): Promise<Array<{ id: string; displayName?: string }>> {
-  const payload = await postAntigravityInternal("fetchAvailableModels", accessToken, {});
+  // The IDE scopes the catalog to its Cloud Code project; models rolled out to
+  // a project or tier only show up when it is sent. Fall back to the bare call
+  // in case the server rejects the field.
+  const resolvedProject = project ?? await loadAntigravityProject(accessToken).catch(() => undefined);
+  const payload = (resolvedProject
+    ? await postAntigravityInternal("fetchAvailableModels", accessToken, { project: resolvedProject })
+    : undefined) ?? await postAntigravityInternal("fetchAvailableModels", accessToken, {});
   const models = payload?.models;
   if (!isPlainRecord(models)) {
+    console.warn("[antigravity] fetchAvailableModels returned no model catalog.");
     return [];
   }
-  return Object.entries(models).flatMap(([id, meta]) => {
+  const hidden: string[] = [];
+  const offered = Object.entries(models).flatMap(([id, meta]) => {
     // Modelos sem displayName são internos do IDE (tab completion, roteamento
     // "tiered") e rejeitam generateContent com 400; nunca são chamáveis.
     if (!id || !isPlainRecord(meta) || !readString(meta.displayName)) {
+      if (id) {
+        hidden.push(id);
+      }
       return [];
     }
     return [{ id, displayName: readString(meta.displayName) }];
   });
+  console.info(
+    `[antigravity] fetchAvailableModels (${antigravityLanguageServerUserAgent()}): ` +
+    `${offered.map((model) => model.id).join(", ") || "none"}` +
+    (hidden.length > 0 ? `; hidden (no displayName): ${hidden.join(", ")}` : "")
+  );
+  return offered;
 }
 
 export function antigravityCandidate(): LocalAgentProviderCandidate {
@@ -205,7 +224,7 @@ export async function importAntigravityProvider(
     throw new Error("Antigravity login was not found or is expired.");
   }
   const project = await loadAntigravityProject(auth.accessToken);
-  const discovered = await fetchAntigravityModels(auth.accessToken);
+  const discovered = await fetchAntigravityModels(auth.accessToken, project);
   const models = uniqueStrings([
     ...discovered.map((model) => model.id),
     ...antigravityFallbackModels
@@ -633,5 +652,10 @@ function antigravityLanguageServerUserAgent(): string {
       ? "windows"
       : "linux";
   const arch = process.arch === "x64" ? "amd64" : process.arch;
-  return `antigravity/hub/${antigravityClientVersion} (aidev_client; os_type=${osType}; arch=${arch}; cl=${antigravityServerChangelist})`;
+  // Newer models are only offered to newer clients: ANTIGRAVITY_CLIENT_VERSION and
+  // ANTIGRAVITY_CLIENT_CHANGELIST let a deployment present a current IDE build
+  // without waiting for a CCR release. Set both, as the server checks the pair.
+  const version = process.env.ANTIGRAVITY_CLIENT_VERSION?.trim() || antigravityDefaultClientVersion;
+  const changelist = process.env.ANTIGRAVITY_CLIENT_CHANGELIST?.trim() || antigravityDefaultServerChangelist;
+  return `antigravity/hub/${version} (aidev_client; os_type=${osType}; arch=${arch}; cl=${changelist})`;
 }

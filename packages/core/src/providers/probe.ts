@@ -14,7 +14,7 @@ import type {
 } from "@ccr/core/contracts/app";
 import { codexDefaultBaseUrl, readCodexAuth } from "@ccr/core/agents/local-providers/codex";
 import { opencodeCatalogProtocolModelMap } from "@ccr/core/agents/local-providers/opencode";
-import { antigravityDefaultBaseUrl, antigravityIdentityHeaders, loadAntigravityProject, resolveAntigravityAuth } from "@ccr/core/agents/local-providers/service";
+import { antigravityDefaultBaseUrl, antigravityIdentityHeaders, fetchAntigravityModels, loadAntigravityProject, resolveAntigravityAuth } from "@ccr/core/agents/local-providers/service";
 import { localAgentProviderApiKey } from "@ccr/core/agents/local-providers/shared";
 import { withLiveLocalAgentOauthProviderPlugins } from "@ccr/core/gateway/core-runtime/config-compiler";
 import { readClaudeCodeOauth } from "@ccr/core/agents/local-providers/service";
@@ -1759,30 +1759,13 @@ async function antigravityAccessToken(apiKey: string | undefined): Promise<strin
 }
 
 async function fetchAntigravityProbeModels(apiKey: string | undefined): Promise<ModelFetchResult> {
-  const endpoint = `${antigravityDefaultBaseUrl}/v1internal:fetchAvailableModels`;
   const token = await antigravityAccessToken(apiKey);
   if (!token) {
     return { models: [] };
   }
-  const result = await requestJson(endpoint, {
-    body: "{}",
-    headers: {
-      ...antigravityIdentityHeaders(),
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json"
-    },
-    method: "POST"
-  });
-  const modelsRecord = isRecord(result.payload) ? result.payload.models : undefined;
-  if (!isRecord(modelsRecord)) {
-    return { models: [] };
-  }
-  // Modelos sem displayName são internos do IDE (tab completion, roteamento
-  // "tiered") e rejeitam generateContent com 400; não são oferecidos.
-  const models = Object.entries(modelsRecord)
-    .filter(([id, meta]) => Boolean(id) && isRecord(meta) && typeof meta.displayName === "string" && meta.displayName)
-    .map(([id]) => id);
-  return { models };
+  // Same call the provider import makes, so "Refresh models" and auto-fetch see
+  // exactly the catalog the IDE gets for this login and project.
+  return { models: (await fetchAntigravityModels(token)).map((model) => model.id) };
 }
 
 async function probeAntigravityConnectivity(
