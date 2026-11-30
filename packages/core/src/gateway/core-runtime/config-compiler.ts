@@ -231,17 +231,28 @@ function localAgentAuthProviderHookPluginConfig(providerPlugins: unknown[]): Rec
   };
 }
 
+// Headers the live hook sets on every request. Antigravity plugins imported
+// before the hook existed froze its identity in request.headers (for example
+// "antigravity/hub/2.8.1"), and because static plugins run after the hook that
+// stale user-agent won: Google answers 404 "Requested entity was not found"
+// for models the announced client build is not offered, such as Gemini 4.
+const liveOwnedStaticHeaders = new Set(["authorization"]);
+const antigravityLiveOwnedStaticHeaders = new Set(["authorization", "user-agent", "x-goog-api-client"]);
+
 function withoutStaticLocalOauthAuth(plugin: unknown): unknown {
   if (!isRecord(plugin) || !isLocalAgentOauthProviderPlugin(plugin)) return plugin;
   // Static plugins run after module hooks. Only the live hook may set OAuth
   // authentication; its private config retains the import-time fallback.
   const { auth: _auth, ...rest } = plugin;
   if (!isRecord(rest.request) || !isRecord(rest.request.headers)) return rest;
+  const owned = stringValue(rest.key)?.toLowerCase().includes("antigravity-oauth")
+    ? antigravityLiveOwnedStaticHeaders
+    : liveOwnedStaticHeaders;
   return {
     ...rest,
     request: {
       ...rest.request,
-      headers: Object.fromEntries(Object.entries(rest.request.headers).filter(([key]) => key.toLowerCase() !== "authorization"))
+      headers: Object.fromEntries(Object.entries(rest.request.headers).filter(([key]) => !owned.has(key.toLowerCase())))
     }
   };
 }

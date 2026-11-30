@@ -259,3 +259,38 @@ function useTemporaryCodexHome(t, prefix) {
   });
   return home;
 }
+
+test("Antigravity identity headers frozen at import do not reach the gateway", async () => {
+  const config = createDefaultAppConfig();
+  config.providerPlugins = [
+    {
+      antigravityOauth: { project: "test-project" },
+      auth: { headers: { authorization: "Bearer stale" }, removeHeaders: ["x-api-key"], strict: true },
+      key: "ccr-local-agent-antigravity-antigravity-oauth",
+      providerName: "Antigravity",
+      request: {
+        headers: {
+          "User-Agent": "antigravity/hub/2.8.1 (aidev_client; os_type=linux; arch=amd64; cl=963775910)",
+          "x-custom": "kept",
+          "x-goog-api-client": "gl-node/22"
+        },
+        strict: true
+      }
+    },
+    {
+      auth: { headers: { authorization: "Bearer stale" }, strict: true },
+      key: "ccr-local-agent-grok-grok-cli-oauth",
+      providerName: "Grok",
+      request: { headers: { authorization: "Bearer stale", "user-agent": "grok-static" }, strict: true }
+    }
+  ];
+  config.Providers = [];
+
+  const compiled = await compileCoreGatewayConfig(config, "raw-trace-token", "billing-usage-token", "core-auth-token");
+  const antigravity = compiled.providerPlugins.find((plugin) => plugin.key === "ccr-local-agent-antigravity-antigravity-oauth");
+  const grok = compiled.providerPlugins.find((plugin) => plugin.key === "ccr-local-agent-grok-grok-cli-oauth");
+
+  assert.equal(antigravity.auth, undefined);
+  assert.deepEqual(antigravity.request.headers, { "x-custom": "kept" });
+  assert.deepEqual(grok.request.headers, { "user-agent": "grok-static" });
+});
