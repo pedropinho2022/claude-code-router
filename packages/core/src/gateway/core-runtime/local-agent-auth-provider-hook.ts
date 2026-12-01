@@ -282,7 +282,7 @@ async function transformAntigravityRequest(input: ProviderPluginInput, plugin: R
     return { error: "Antigravity cloudaicompanionProject was not resolved from loadCodeAssist.", ok: false };
   }
   const body = isRecord(input.upstreamRequest.body)
-    ? withThoughtSignatureFallback(sanitizeAntigravityToolSchemas(input.upstreamRequest.body, model), model)
+    ? withoutAnthropicClientIdentity(withThoughtSignatureFallback(sanitizeAntigravityToolSchemas(input.upstreamRequest.body, model), model))
     : {};
   return {
     ok: true,
@@ -407,6 +407,60 @@ function sanitizeGrokUnsupportedResponsesOptions(body: Record<string, unknown>):
     }
   }
   return next ? { value: next, changed: true } : { value: body, changed: false };
+}
+
+// Antigravity answers 429 RESOURCE_EXHAUSTED (not a quota) to any model when the
+// system instruction carries one of the Anthropic client markers that the
+// Claude Code CLI and the Claude Agent SDK inject in every request. Verified
+// against v1internal on 30/11/2026: the exact phrases below trigger it, nearby
+// variants ("I am Claude Code", "You are Claude", "Claude Agent SDK") do not.
+// The billing header is metadata and is dropped; the identity sentences become a
+// neutral one so the rest of the prompt keeps its meaning.
+const anthropicBillingHeaderLine = /^[^\S\r\n]*x-anthropic-billing-header:[^\r\n]*(?:\r?\n)?/gim;
+const anthropicClientIdentitySentences = [
+  /You are a Claude agent, built on Anthropic's Claude Agent SDK[^.\r\n]*\.?/g,
+  /You are Claude Code\b[^.\r\n]*\.?/g
+];
+const neutralAgentIdentity = "You are a coding agent.";
+
+export function withoutAnthropicClientIdentityText(text: string): string {
+  let next = text.replace(anthropicBillingHeaderLine, "");
+  for (const pattern of anthropicClientIdentitySentences) {
+    next = next.replace(pattern, neutralAgentIdentity);
+  }
+  return next;
+}
+
+export function withoutAnthropicClientIdentity(body: Record<string, unknown>): Record<string, unknown> {
+  for (const key of ["systemInstruction", "system_instruction"]) {
+    const instruction = body[key];
+    if (typeof instruction === "string") {
+      const text = withoutAnthropicClientIdentityText(instruction);
+      if (text !== instruction) {
+        body = { ...body, [key]: text };
+      }
+      continue;
+    }
+    if (!isRecord(instruction) || !Array.isArray(instruction.parts)) {
+      continue;
+    }
+    let changed = false;
+    const parts = instruction.parts.flatMap((part: unknown) => {
+      if (!isRecord(part) || typeof part.text !== "string") {
+        return [part];
+      }
+      const text = withoutAnthropicClientIdentityText(part.text);
+      if (text === part.text) {
+        return [part];
+      }
+      changed = true;
+      return text.trim() ? [{ ...part, text }] : [];
+    });
+    if (changed) {
+      body = { ...body, [key]: { ...instruction, parts } };
+    }
+  }
+  return body;
 }
 
 function sanitizeAntigravityToolSchemas(body: unknown, model: string): Record<string, unknown> {
